@@ -56,18 +56,6 @@ export function getGameByPlayerId(playerIndex: number): Game | undefined {
   return games.get(gameId);
 }
 
-export function getGamePlayerByPlayerIndex(
-  game: Game,
-  playerIndex: number
-): GamePlayer | undefined {
-  for (const gamePlayer of game.players.values()) {
-    if (gamePlayer.playerIndex === playerIndex) {
-      return gamePlayer;
-    }
-  }
-  return undefined;
-}
-
 export function getGamePlayerByGamePlayerId(
   game: Game,
   gamePlayerId: number

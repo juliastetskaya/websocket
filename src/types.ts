@@ -51,3 +51,67 @@ export interface Game {
 }
 
 export type AttackStatus = "miss" | "shot" | "killed";
+
+export interface WSMessage {
+  type: string;
+  data: string | object;
+  id: number;
+}
+
+export interface RegData {
+  name: string;
+  password: string;
+}
+
+export interface AddUserToRoomData {
+  indexRoom: number;
+}
+
+export interface AddShipsData {
+  gameId: number;
+  ships: Ship[];
+  indexPlayer: number;
+}
+
+export interface AttackData {
+  gameId: number;
+  x: number;
+  y: number;
+  indexPlayer: number;
+}
+
+export interface RandomAttackData {
+  gameId: number;
+  indexPlayer: number;
+}
+
+export interface RegResponse {
+  name: string;
+  index: number;
+  error: boolean;
+  errorText: string;
+}
+
+export interface CreateGameResponse {
+  idGame: number;
+  idPlayer: number;
+}
+
+export interface StartGameResponse {
+  ships: Ship[];
+  currentPlayerIndex: number;
+}
+
+export interface AttackResponse {
+  position: Position;
+  currentPlayer: number;
+  status: "miss" | "killed" | "shot";
+}
+
+export interface TurnResponse {
+  currentPlayer: number;
+}
+
+export interface FinishResponse {
+  winPlayer: number;
+}
