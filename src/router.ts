@@ -44,7 +44,13 @@ import {
   getRandomAttackCoordinates,
 } from "./managers/attackManager.js";
 import { validateShipPlacement } from "./utils/validators.js";
-import { logCommand, logResult, logError } from "./utils/logger.js";
+import { logCommand, logResult, logError, logInfo } from "./utils/logger.js";
+import {
+  generateBotShips,
+  getBotAttackCoordinates,
+  getBotCredentials,
+  isBotPlayer,
+} from "./managers/botManager.js";
 
 export function handleMessage(
   ws: WebSocket,
@@ -74,6 +80,10 @@ export function handleMessage(
 
       case "create_room":
         handleCreateRoom(ws, broadcast);
+        break;
+
+      case "single_play":
+        handleSinglePlay(ws, broadcast, sendToPlayer);
         break;
 
       case "add_user_to_room":
@@ -152,7 +162,84 @@ function handleCreateRoom(
   });
 
   logResult("create_room", { roomId: room.roomId });
+  broadcastRoomUpdate(broadcast);
+}
 
+function handleSinglePlay(
+  ws: WebSocket,
+  broadcast: (msg: WSMessage, exclude?: WebSocket) => void,
+  sendToPlayer: (playerIndex: number, msg: WSMessage) => void
+): void {
+  const playerIndex = getPlayerIndexByConnection(ws);
+  if (!playerIndex) return;
+
+  const player = getPlayerByIndex(playerIndex);
+  if (!player) return;
+
+  const botCreds = getBotCredentials();
+  const botResult = registerOrLoginPlayer(botCreds.name, botCreds.password);
+
+  if (botResult.error) {
+    logError("single_play", "Failed to register bot");
+    return;
+  }
+
+  const room = createRoom({
+    name: player.name,
+    index: player.index,
+  });
+
+  logResult("single_play_room_created", { roomId: room.roomId });
+
+  const roomWithBot = addPlayerToRoom(room.roomId, {
+    name: botResult.player.name,
+    index: botResult.player.index,
+  });
+
+  if (!roomWithBot) {
+    logError("single_play", "Failed to add bot to room");
+    return;
+  }
+
+  logResult("single_play_bot_added", { roomId: roomWithBot.roomId });
+
+  const game = createGame(
+    roomWithBot.roomId,
+    roomWithBot.roomUsers[0].index,
+    roomWithBot.roomUsers[1].index
+  );
+
+  for (const gamePlayer of game.players.values()) {
+    const createGameResponse: CreateGameResponse = {
+      idGame: game.gameId,
+      idPlayer: gamePlayer.gamePlayerId,
+    };
+
+    const message: WSMessage = {
+      type: "create_game",
+      data: JSON.stringify(createGameResponse),
+      id: 0,
+    };
+
+    sendToPlayer(gamePlayer.playerIndex, message);
+    logResult("create_game", createGameResponse);
+  }
+
+  const botShips = generateBotShips();
+  const botGamePlayer = Array.from(game.players.values()).find(
+    (gp) => gp.playerIndex === botResult.player.index
+  );
+
+  if (botGamePlayer) {
+    setPlayerShips(game, botGamePlayer.gamePlayerId, botShips);
+    logResult("bot_ships_placed", {
+      gameId: game.gameId,
+      botPlayerId: botGamePlayer.gamePlayerId,
+      shipsCount: botShips.length,
+    });
+  }
+
+  removeRoom(roomWithBot.roomId);
   broadcastRoomUpdate(broadcast);
 }
 
@@ -287,6 +374,8 @@ function handleAddShips(
     }
 
     sendTurnUpdate(game, sendToPlayer);
+
+    makeBotMoveIfNeeded(game, sendToPlayer);
   } else {
     logResult("add_ships_waiting", {
       message: "Waiting for other player to send ships",
@@ -386,6 +475,8 @@ function handleAttack(
   }
 
   sendTurnUpdate(game, sendToPlayer);
+
+  makeBotMoveIfNeeded(game, sendToPlayer);
 }
 
 function handleRandomAttack(
@@ -437,6 +528,106 @@ function handleRandomAttack(
     },
     sendToPlayer
   );
+}
+
+function makeBotMoveIfNeeded(
+  game: any,
+  sendToPlayer: (playerIndex: number, msg: WSMessage) => void
+): void {
+  const currentPlayer = game.players.get(game.currentTurn);
+  if (!currentPlayer) return;
+
+  const player = getPlayerByIndex(currentPlayer.playerIndex);
+  if (!player || !isBotPlayer(player.name)) return;
+
+  setTimeout(() => {
+    makeBotAttack(game, currentPlayer.gamePlayerId, sendToPlayer);
+  }, 1000);
+}
+
+function makeBotAttack(
+  game: any,
+  botGamePlayerId: number,
+  sendToPlayer: (playerIndex: number, msg: WSMessage) => void
+): void {
+  const opponent = getOpponentGamePlayer(game, botGamePlayerId);
+  if (!opponent) return;
+
+  const attackedCells = new Set(opponent.board.keys());
+
+  const coords = getBotAttackCoordinates(attackedCells);
+
+  logInfo(`Bot attacking at (${coords.x}, ${coords.y})`);
+
+  const result = processAttack(game, botGamePlayerId, coords.x, coords.y);
+  if (!result) {
+    logError("bot_attack", "Invalid attack");
+    return;
+  }
+
+  const attackResponse: AttackResponse = {
+    position: result.position,
+    currentPlayer: botGamePlayerId,
+    status: result.status,
+  };
+
+  sendAttackResponse(game, attackResponse, sendToPlayer);
+
+  if (result.status === "killed" && result.missPositions) {
+    for (const pos of result.missPositions) {
+      const missResponse: AttackResponse = {
+        position: pos,
+        currentPlayer: botGamePlayerId,
+        status: "miss",
+      };
+      sendAttackResponse(game, missResponse, sendToPlayer);
+    }
+  }
+
+  if (areAllShipsDestroyed(opponent)) {
+    finishGame(game, botGamePlayerId);
+
+    const finishResponse: FinishResponse = {
+      winPlayer: botGamePlayerId,
+    };
+
+    const message: WSMessage = {
+      type: "finish",
+      data: JSON.stringify(finishResponse),
+      id: 0,
+    };
+
+    for (const gp of game.players.values()) {
+      sendToPlayer(gp.playerIndex, message);
+    }
+
+    logResult("finish", finishResponse);
+
+    const botPlayer = game.players.get(botGamePlayerId);
+    if (botPlayer) {
+      incrementPlayerWins(botPlayer.playerIndex);
+    }
+
+    const winnersMessage: WSMessage = {
+      type: "update_winners",
+      data: JSON.stringify(getWinners()),
+      id: 0,
+    };
+
+    for (const gp of game.players.values()) {
+      sendToPlayer(gp.playerIndex, winnersMessage);
+    }
+
+    return;
+  }
+
+  if (result.status === "miss" || result.status === "killed") {
+    switchTurn(game);
+    sendTurnUpdate(game, sendToPlayer);
+  } else {
+    sendTurnUpdate(game, sendToPlayer);
+    makeBotMoveIfNeeded(game, sendToPlayer);
+  }
 }
 
 function sendAttackResponse(
