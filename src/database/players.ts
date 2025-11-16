@@ -80,6 +80,12 @@ export function removePlayerConnection(playerIndex: number): void {
   activeConnections.delete(playerIndex);
 }
 
+export function getPlayerConnection(
+  playerIndex: number
+): WebSocket | undefined {
+  return activeConnections.get(playerIndex);
+}
+
 export function getPlayerIndexByConnection(ws: WebSocket): number | undefined {
   for (const [index, connection] of activeConnections.entries()) {
     if (connection === ws) {

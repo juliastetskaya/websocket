@@ -5,8 +5,8 @@
   "main": "index.ts",
   "type": "module",
   "scripts": {
-    "start": "tsx index.ts",
-    "start:dev": "tsx watch index.ts",
+    "start": "tsx index.js",
+    "start:dev": "tsx watch index.js",
     "build": "tsc",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
